@@ -1,0 +1,57 @@
+name: Render Shadow Tag
+on:
+  workflow_dispatch:
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Unpack
+        run: unzip -q shadow_tag.zip -d project
+      - name: Install
+        working-directory: project
+        run: npm ci
+      - name: Render part
+        working-directory: project
+        env:
+          VIDEO: 10_shadow
+        run: |
+          START=$(( ${{ matrix.part }} * 190 ))
+          END=$(( START + 189 ))
+          if [ $END -gt 2270 ]; then END=2270; fi
+          NAME=$(printf "part_%02d.mp4" ${{ matrix.part }})
+          npx remotion render src/index.ts Video out/$NAME --frames=$START-$END --muted --gl=swangle --timeout=240000
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.part }}
+          path: project/out/*.mp4
+  join:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          path: parts
+          merge-multiple: true
+      - name: Join video and add sound
+        run: |
+          which ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          unzip -q shadow_tag.zip -d project
+          for f in $(ls parts/part_*.mp4 | sort); do echo "file '$PWD/$f'"; done > list.txt
+          ffmpeg -f concat -safe 0 -i list.txt -i project/public/shadow/voice.mp3 -i project/public/shadow/bed.mp3 \
+            -filter_complex "[1:a][2:a]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]" \
+            -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 192k -shortest shadow_tag.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shadow-tag-video
+          path: shadow_tag.mp4
